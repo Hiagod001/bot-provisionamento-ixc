@@ -678,20 +678,42 @@ const clearTitularityLoginMacsWithWarning = async (ctx, state, ixc) => {
   }
 };
 
+const moveFiberMatches = (fiber, state) => String(fiber.id_login) === String(state.login.id) &&
+  (['', '0'].includes(String(fiber.id_contrato ?? '').trim()) || String(fiber.id_contrato) === String(state.contract.id));
+
+export const findMoveOldFiber = async (state, ixc) => {
+  const login = await ixc.read('radusuarios', state.login.id);
+  if (!login || String(login.id) !== String(state.login.id) ||
+      String(login.id_contrato) !== String(state.contract.id) || String(login.id_cliente) !== String(state.client.id)) {
+    throw Object.assign(Error('O vinculo do login com cliente e contrato mudou. Reinicie a consulta ou confirme com o NOC. Nada foi removido.'), { code: 'MOVE_LOGIN_MISMATCH' });
+  }
+  const fibers = await ixc.findFiberClientsByLogin(state.login.id);
+  // Nao escolher arbitrariamente entre varias ONUs nem ignorar contrato conflitante.
+  if (fibers.length !== 1 || !moveFiberMatches(fibers[0], state)) {
+    throw Object.assign(Error('Nao foi possivel identificar uma unica ONU neste login e contrato. Confirme o cadastro com o NOC. Nada foi removido.'), {
+      code: fibers.length === 0 ? 'MOVE_FIBER_MISSING' : fibers.length > 1 ? 'MOVE_FIBER_AMBIGUOUS' : 'MOVE_FIBER_CONFLICT',
+      fiberCount: fibers.length,
+    });
+  }
+  return fibers[0];
+};
+
 const continueAfterValidatedPppoe = async (ctx, state, ixc) => {
   if (state.serviceType === 'mudanca' && state.moveSwapOnu !== undefined && !state.oldFiber) {
-    const fibers = (await ixc.findFiberClientsByLogin(state.login.id)).filter(f => String(f.id_login) === String(state.login.id) && String(f.id_contrato) === String(state.contract.id));
-    if (fibers.length !== 1) {
+    try {
+      state.oldFiber = await findMoveOldFiber(state, ixc);
+    } catch (error) {
       state.step = 'move_blocked';
-      await ctx.reply('Nao foi possivel identificar uma unica ONU neste login e contrato. Confirme o cadastro com o NOC. Nada foi removido.');
+      logger.warn({ event: 'move_blocked', reason: error.code || 'MOVE_LOOKUP_FAILED', contractId: state.contract.id, loginId: state.login.id, fiberCount: error.fiberCount, swapEquipment: state.moveSwapOnu ? 'Sim' : 'Nao' });
+      await ctx.reply(error.code?.startsWith('MOVE_') ? error.message : 'Nao consegui conferir o cadastro antigo no IXC. Confirme com o NOC. Nada foi removido.');
       return;
     }
-    state.oldFiber = fibers[0];
     if (state.moveSwapOnu) { await askSerial(ctx, state); return; }
     state.serialSuffix = state.oldFiber.mac;
     const pending = (await ixc.findPendingOnusBySerialSuffix(state.serialSuffix)).filter(o => String(o.mac || o.Chassi).toUpperCase() === String(state.oldFiber.mac).toUpperCase());
     if (!pending.length) {
       state.step = 'move_blocked';
+      logger.warn({ event: 'move_blocked', reason: 'MOVE_ONU_NOT_PENDING', contractId: state.contract.id, loginId: state.login.id, fiberId: state.oldFiber.id, swapEquipment: 'Nao' });
       await ctx.reply('A ONU atual ainda nao apareceu como pendente no destino. Conecte-a no novo endereco e reinicie a consulta. Se continuar sem aparecer, acione o NOC. Nada foi removido.');
       return;
     }
@@ -956,7 +978,7 @@ const selectByCallback = async (ctx, prefix, expectedStep, field, nextStep, next
 export const validateMoveDestination = async (state, ixc, payload) => {
   if (state.moveOldRemoved || state.moveRemovalStarted) throw Error('A remocao da ONU antiga ja foi iniciada nesta tentativa. Acione o NOC para conferir antes de repetir.');
   const old = await ixc.read('radpop_radio_cliente_fibra', state.oldFiber?.id);
-  if (!old || ['id_login', 'id_contrato', 'mac', 'id_transmissor', 'id_caixa_ftth', 'porta_ftth'].some(k => String(old[k] || '') !== String(state.oldFiber[k] || '')) || String(old.id_login) !== String(state.login.id) || String(old.id_contrato) !== String(state.contract.id)) throw Error('Cadastro antigo mudou. Nada foi removido. Reinicie a consulta.');
+  if (!old || ['id_login', 'id_contrato', 'mac', 'id_transmissor', 'id_caixa_ftth', 'porta_ftth'].some(k => String(old[k] || '') !== String(state.oldFiber[k] || '')) || !moveFiberMatches(old, state)) throw Error('Cadastro antigo mudou. Nada foi removido. Reinicie a consulta.');
   const login = await ixc.read('radusuarios', state.login.id);
   if (String(login?.id_contrato) !== String(state.contract.id) || String(login?.id_cliente) !== String(state.client.id)) throw Error('Vinculo do login mudou. Nada foi removido.');
   const box = await ixc.read('rad_caixa_ftth', state.box.id);
@@ -1145,6 +1167,7 @@ export const registerFlow = (bot, ixc, config) => {
         event: 'flow_transition', at: new Date().toISOString(),
         session: createHmac('sha256', auditSalt).update(String(sessionKey(ctx))).digest('hex').slice(0, 16),
         from: before, to: state.step, service: state.serviceType,
+        swapEquipment: state.serviceType === 'mudanca' && typeof state.moveSwapOnu === 'boolean' ? (state.moveSwapOnu ? 'Sim' : 'Nao') : undefined,
         input: ctx.callbackQuery ? 'button' : ctx.message?.location ? 'location' : 'message',
         durationMs: Date.now() - started, errorCode,
       }));

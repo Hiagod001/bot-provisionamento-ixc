@@ -6,6 +6,7 @@ let channel = 'APP';
 export const setLogChannel = value => { channel = value; };
 
 const events = {
+  move_blocked: 'Mudanca de endereco bloqueada',
   flow_transition: 'Fluxo do atendimento', flow_operation_error: 'Falha no atendimento',
   web_flow_error: 'Falha no atendimento web',
   provision_stage: 'Provisionamento em andamento', provision_unconfirmed: 'Provisionamento NAO confirmado',
@@ -18,6 +19,7 @@ const events = {
   reprovision_failed: 'Falha no reprovisionamento', reprovision_wait_notice_failed: 'Falha ao avisar espera da ONU',
 };
 const fields = {
+  swapEquipment: 'Trocar equipamento', reason: 'motivo', fiberCount: 'cadastros encontrados',
   session: 'sessao', service: 'servico', input: 'entrada', from: 'de', to: 'para',
   phase: 'etapa', step: 'etapa', olt: 'OLT', olts: 'OLTs', configuredOlts: 'OLTs configuradas',
   failedOlts: 'OLTs com falha', suffix: 'final serial', matches: 'encontradas', rows: 'registros',
@@ -26,6 +28,11 @@ const fields = {
   errorCode: 'erro', code: 'codigo', reference: 'referencia', classification: 'resultado', httpStatus: 'HTTP',
 };
 const values = {
+  MOVE_LOGIN_MISMATCH: 'login nao corresponde ao cliente e contrato',
+  MOVE_FIBER_MISSING: 'nenhuma fibra no login', MOVE_FIBER_AMBIGUOUS: 'mais de uma fibra no login',
+  MOVE_FIBER_CONFLICT: 'fibra vinculada a outro login ou contrato', MOVE_LOOKUP_FAILED: 'falha ao consultar cadastro no IXC',
+  MOVE_ONU_NOT_PENDING: 'ONU atual nao apareceu como pendente no destino',
+  move_equipment_choice: 'escolher se vai trocar equipamento', move_blocked: 'mudanca bloqueada',
   prepare: 'preparar dados', preflight: 'validar antes de gravar', create_fiber: 'criar cadastro de fibra',
   find_created_fiber: 'conferir cadastro criado', authorize_pending: 'autorizar ONU pendente',
   authorize_device: 'aplicar script na OLT', verify: 'verificar resultado', remove_duplicate: 'remover cadastro antigo',

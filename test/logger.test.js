@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 import { formatLog } from '../src/logger.js';
 const options = { now: new Date('2026-11-13T15:00:00Z'), source: 'WEB' };
 
+test('escolha Sim/Nao e motivo de bloqueio ficam legiveis', () => {
+  for (const choice of ['Sim', 'Nao']) {
+    assert.ok(formatLog('INFO', [{ event: 'flow_transition', swapEquipment: choice }], options).includes(`Trocar equipamento=${choice}`));
+  }
+  assert.match(formatLog('AVISO', [{ event: 'move_blocked', reason: 'MOVE_FIBER_AMBIGUOUS', fiberCount: 2 }], options), /motivo=mais de uma fibra no login.*cadastros encontrados=2/);
+});
+
 test('log mostra Brasilia, canal, etapa, duracao e identificadores pesquisaveis', () => {
   const line = formatLog('INFO', [JSON.stringify({ event: 'provision_stage', phase: 'authorize_device', olt: '5', fiberId: '42', durationMs: 52535 })], options);
   assert.match(line, /13\/11\/2026.*12:00:00 BRT \| WEB \| INFO/);

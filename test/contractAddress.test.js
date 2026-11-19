@@ -16,9 +16,33 @@ test('fila IXC usa SLOT e preserva PON zero sem confundir com chassi', () => {
   const legacy = normalizePendingOnu({ id: '', cell: ['FiberHome', '1', '15', '4', 'HG260', 'FHTT1234'] });
   assert.equal(legacy.slotno, '15'); assert.equal(legacy.ponno, '4');
 });
-import { validateMoveDestination, buildSerialRequestMessage } from '../src/flow.js';
+import { validateMoveDestination, buildSerialRequestMessage, findMoveOldFiber } from '../src/flow.js';
+import { logger } from '../src/logger.js';
+
+test('mudanca encontra fibra pelo login confirmado quando contrato da fibra esta vazio', async () => {
+  const state = { login: { id: '30' }, contract: { id: '20' }, client: { id: '10' } };
+  let rows, login = { id: '30', id_contrato: '20', id_cliente: '10' };
+  const ixc = { read: async () => login, findFiberClientsByLogin: async () => rows };
+  for (const id_contrato of ['0', '', undefined, '20']) {
+    rows = [{ id: '40', id_login: '30', id_contrato }];
+    assert.equal((await findMoveOldFiber(state, ixc)).id, '40');
+  }
+  for (const [records, code] of [
+    [[], 'MOVE_FIBER_MISSING'],
+    [[{ id_login: '30', id_contrato: '0' }, { id_login: '30', id_contrato: '20' }], 'MOVE_FIBER_AMBIGUOUS'],
+    [[{ id_login: '30', id_contrato: '999' }], 'MOVE_FIBER_CONFLICT'],
+    [[{ id_login: '99', id_contrato: '20' }], 'MOVE_FIBER_CONFLICT'],
+  ]) { rows = records; await assert.rejects(findMoveOldFiber(state, ixc), e => e.code === code); }
+  for (const change of [{ id_cliente: '99' }, { id_contrato: '99' }, { id: '99' }]) {
+    login = { id: '30', id_contrato: '20', id_cliente: '10', ...change };
+    await assert.rejects(findMoveOldFiber(state, ixc), e => e.code === 'MOVE_LOGIN_MISMATCH');
+  }
+});
 
 test('mudanca pergunta sobre ONU e segue para cliente em ambas as escolhas', async () => {
+  const originalLog = logger.log, logs = [];
+  logger.log = value => logs.push(typeof value === 'string' ? JSON.parse(value) : value);
+  try {
   for (const choice of ['yes', 'no']) {
     const flow = createWebFlow({}, { dryRun: true });
     const session = flow.create();
@@ -28,9 +52,11 @@ test('mudanca pergunta sobre ONU e segue para cliente em ambas as escolhas', asy
       assert.equal(session.messages.at(-1).keyboard.inline_keyboard[0].length, 2);
       await flow.dispatch(session, { callback: `moveequipment:${choice}` });
       assert.match(session.messages.at(-1).text, /ID do cliente/);
+      assert.equal(logs.at(-1).swapEquipment, choice === 'yes' ? 'Sim' : 'Nao');
     } finally { flow.dispose(session); }
   }
   assert.match(buildSerialRequestMessage({ serviceType: 'mudanca', moveSwapOnu: true }), /NOVO EQUIPAMENTO/);
+  } finally { logger.log = originalLog; }
 });
 
 test('mudanca bloqueia antes da remocao se vinculo mudou ou tentativa ja removeu ONU', async () => {
@@ -63,13 +89,17 @@ test('mudanca revalida serial, slot e PON somente na OLT de destino antes da rem
   };
   await validateMoveDestination(state, ixc, {});
   assert.equal(prepared, 1);
+  // Mesmo vinculo via login aceito na busca tambem deve passar antes da remocao.
+  old.id_contrato = '0';
+  await validateMoveDestination(state, ixc, {});
+  assert.equal(prepared, 2);
   for (const change of [{ id_olt: '5' }, { mac: 'OTHER' }, { slotno: '3' }, { ponno: '1' }]) {
     result = [{ ...state.onu, ...change }];
     await assert.rejects(validateMoveDestination(state, ixc, {}), /Nada foi removido/);
   }
   ixc.findPendingOnusBySerialSuffix = async () => { throw Object.assign(Error('Destino sem resposta'), { code: 'ONU_TARGET_TIMEOUT' }); };
   await assert.rejects(validateMoveDestination(state, ixc, {}), e => e.code === 'ONU_TARGET_TIMEOUT');
-  assert.equal(prepared, 1);
+  assert.equal(prepared, 2);
 });
 
 const reproFixture = () => {
