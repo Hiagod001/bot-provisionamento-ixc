@@ -6,6 +6,7 @@ let channel = 'APP';
 export const setLogChannel = value => { channel = value; };
 
 const events = {
+  move_onu_validation: 'Conferencia da ONU antes da mudanca',
   move_blocked: 'Mudanca de endereco bloqueada',
   flow_transition: 'Fluxo do atendimento', flow_operation_error: 'Falha no atendimento',
   web_flow_error: 'Falha no atendimento web',

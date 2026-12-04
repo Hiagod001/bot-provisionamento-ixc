@@ -975,7 +975,7 @@ const selectByCallback = async (ctx, prefix, expectedStep, field, nextStep, next
   return selected;
 };
 
-export const validateMoveDestination = async (state, ixc, payload) => {
+export const validateMoveDestination = async (state, ixc, payload, { waitFn = wait, onRetry = async () => {} } = {}) => {
   if (state.moveOldRemoved || state.moveRemovalStarted) throw Error('A remocao da ONU antiga ja foi iniciada nesta tentativa. Acione o NOC para conferir antes de repetir.');
   const old = await ixc.read('radpop_radio_cliente_fibra', state.oldFiber?.id);
   if (!old || ['id_login', 'id_contrato', 'mac', 'id_transmissor', 'id_caixa_ftth', 'porta_ftth'].some(k => String(old[k] || '') !== String(state.oldFiber[k] || '')) || !moveFiberMatches(old, state)) throw Error('Cadastro antigo mudou. Nada foi removido. Reinicie a consulta.');
@@ -985,8 +985,25 @@ export const validateMoveDestination = async (state, ixc, payload) => {
   if (!box || box.status !== 'A' || (isSgaOnu(state) ? !isSgaDefaultBox(box) : !isAllowedProvisionBox(box, state.onu.id_olt))) throw Error('Caixa de destino indisponivel. Nada foi removido.');
   if (!isSgaOnu(state) && !(await ixc.findFreeBoxPorts(box)).map(String).includes(String(state.dropPort))) throw Error('Porta de destino ocupada. Nada foi removido.');
   if (!/^[1-9]\d*$/.test(String(state.onu?.id_olt || ''))) throw Error('OLT de destino invalida. Nada foi removido. Reinicie a consulta.');
-  const pending = await ixc.findPendingOnusBySerialSuffix(state.onu.mac || state.onu.Chassi, { oltId: state.onu.id_olt });
-  if (!pending.some(o => String(o.id) === String(state.onu.id) && String(o.id_olt) === String(state.onu.id_olt) && String(o.mac || o.Chassi).toUpperCase() === String(state.onu.mac || state.onu.Chassi).toUpperCase() && String(o.slotno) === String(state.onu.slotno) && String(o.ponno) === String(state.onu.ponno))) throw Error('ONU de destino mudou ou nao esta mais pendente. Nada foi removido.');
+  const serial = String(state.onu.mac || state.onu.Chassi).trim().toUpperCase();
+  let destination;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const pending = await ixc.findPendingOnusBySerialSuffix(serial, { oltId: state.onu.id_olt });
+    const exact = pending.filter(o => String(o.mac || o.Chassi).trim().toUpperCase() === serial);
+    const matches = exact.filter(o => String(o.id_olt) === String(state.onu.id_olt)
+      && String(o.slotno) === String(state.onu.slotno) && String(o.ponno) === String(state.onu.ponno));
+    logger.info(JSON.stringify({ event: 'move_onu_validation', contract: state.contract.id,
+      suffix: serial.slice(-4), olt: state.onu.id_olt, slot: state.onu.slotno, pon: state.onu.ponno,
+      attempt, matches: matches.length, reason: !exact.length ? 'ONU ausente na consulta' : matches.length === 1 && exact.length === 1 ? 'Destino confirmado' : 'Destino diferente ou ambiguo' }));
+    if (exact.length === 1 && matches.length === 1 && matches[0].id) { destination = matches[0]; break; }
+    if (exact.length) throw Error('A consulta retornou uma localizacao diferente ou ambigua para a ONU. Nada foi removido. Reinicie a consulta para conferir o destino.');
+    if (attempt < 3) { await onRetry(); await waitFn(5000); }
+  }
+  if (!destination) throw Error('O IXC nao confirmou a ONU como pendente na OLT de destino apos 3 consultas. Nada foi removido. Confira se a ONU esta conectada no destino ou se ja foi autorizada pelo IXC antes de tentar novamente.');
+  // O ID da fila e opaco e pode mudar entre consultas; usar o retorno atual
+  // apenas depois de confirmar serial completo, OLT, placa e PON sem ambiguidades.
+  payload.pendingOnuId = destination.id;
+  state.onu = destination;
   await ixc.prepareProvisionPayload(payload);
   await ixc.ensureOnuAuthorizationApiAvailable();
 };
@@ -1807,7 +1824,7 @@ export const registerFlow = (bot, ixc, config) => {
         throw Error('Script alterado durante a confirmacao. Reinicie a consulta para conferir o perfil atual.');
       }
       if (state.serviceType === 'mudanca' && state.moveSwapOnu !== undefined) {
-        await validateMoveDestination(state, ixc, payload);
+        await validateMoveDestination(state, ixc, payload, { onRetry: () => ctx.reply('A ONU nao apareceu na confirmacao do IXC. Aguardando 5 segundos para consultar novamente; nada foi removido.') });
         state.moveRemovalStarted = true;
         await ixc.removeAuthorizedOnu(state.oldFiber.id);
         state.moveOldRemoved = true;

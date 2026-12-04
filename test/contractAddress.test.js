@@ -97,9 +97,27 @@ test('mudanca revalida serial, slot e PON somente na OLT de destino antes da rem
     result = [{ ...state.onu, ...change }];
     await assert.rejects(validateMoveDestination(state, ixc, {}), /Nada foi removido/);
   }
+  let reads = 0, waits = 0, notices = 0;
+  const fresh = { ...state.onu, id: 'renewed-pending-token' };
+  ixc.findPendingOnusBySerialSuffix = async () => ++reads < 3 ? [] : [fresh];
+  const payload = {};
+  await validateMoveDestination(state, ixc, payload, {
+    waitFn: async ms => { assert.equal(ms, 5000); waits++; },
+    onRetry: async () => { notices++; },
+  });
+  assert.equal(reads, 3); assert.equal(waits, 2); assert.equal(notices, 2);
+  assert.equal(payload.pendingOnuId, fresh.id);
+  assert.equal(state.onu.id, fresh.id);
+  assert.equal(prepared, 3);
+  reads = 0;
+  ixc.findPendingOnusBySerialSuffix = async () => { reads++; return []; };
+  await assert.rejects(validateMoveDestination(state, ixc, {}, { waitFn: async () => {} }), /apos 3 consultas.*Nada foi removido/);
+  assert.equal(reads, 3); assert.equal(prepared, 3);
+  ixc.findPendingOnusBySerialSuffix = async () => [fresh, { ...fresh, id: 'duplicate' }];
+  await assert.rejects(validateMoveDestination(state, ixc, {}), /ambigua/);
   ixc.findPendingOnusBySerialSuffix = async () => { throw Object.assign(Error('Destino sem resposta'), { code: 'ONU_TARGET_TIMEOUT' }); };
   await assert.rejects(validateMoveDestination(state, ixc, {}), e => e.code === 'ONU_TARGET_TIMEOUT');
-  assert.equal(prepared, 2);
+  assert.equal(prepared, 3);
 });
 
 const reproFixture = () => {
