@@ -209,3 +209,19 @@ for (const prefix of ['contract', 'maccontract', 'signalcontract']) {
     }
   });
 }
+
+test('cancelar preserva cliente e contrato no log mesmo limpando a sessao', async () => {
+  const f = reproFixture(), logs = [], original = logger.log;
+  logger.log = value => { try { logs.push(JSON.parse(value)); } catch {} };
+  const flow = createWebFlow(f.ixc, { dryRun: true }), session = flow.create();
+  try {
+    await flow.dispatch(session, { callback: 'repro:start' });
+    await flow.dispatch(session, { text: '10' });
+    await flow.dispatch(session, { callback: session.messages.at(-1).keyboard.inline_keyboard[0][0].callback_data });
+    await flow.dispatch(session, { callback: 'confirm:no' });
+    const last = logs.filter(l => l.event === 'flow_transition').at(-1);
+    assert.equal(last.action, 'Cancelar'); assert.equal(last.clientId, '10'); assert.equal(last.contractId, '20');
+    assert.equal(last.to, 'service');
+    assert.ok(logs.some(l => l.event === 'flow_input' && l.action === 'Cancelar' && l.contractId === '20'));
+  } finally { logger.log = original; flow.dispose(session); }
+});

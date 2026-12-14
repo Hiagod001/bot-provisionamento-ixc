@@ -6,6 +6,7 @@ let channel = 'APP';
 export const setLogChannel = value => { channel = value; };
 
 const events = {
+  flow_input: 'Acao recebida do tecnico',
   move_onu_validation: 'Conferencia da ONU antes da mudanca',
   move_blocked: 'Mudanca de endereco bloqueada',
   flow_transition: 'Fluxo do atendimento', flow_operation_error: 'Falha no atendimento',
@@ -20,6 +21,7 @@ const events = {
   reprovision_failed: 'Falha no reprovisionamento', reprovision_wait_notice_failed: 'Falha ao avisar espera da ONU',
 };
 const fields = {
+  action: 'acao', clientName: 'nome do cliente', boxName: 'caixa', serial: 'serial ONU', profileId: 'perfil',
   swapEquipment: 'Trocar equipamento', reason: 'motivo', fiberCount: 'cadastros encontrados',
   session: 'sessao', service: 'servico', input: 'entrada', from: 'de', to: 'para',
   phase: 'etapa', step: 'etapa', olt: 'OLT', olts: 'OLTs', configuredOlts: 'OLTs configuradas',

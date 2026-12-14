@@ -36,3 +36,16 @@ test('preserva evento desconhecido e texto de erro util', () => {
   assert.match(formatLog('AVISO', [{ event: 'new_event', attempt: 2 }], options), /evento=new_event.*tentativa=2/);
   assert.match(formatLog('ERRO', [new Error('timeout of 60000ms exceeded')], options), /timeout of 60000ms exceeded/);
 });
+
+import { flowAuditDetails, flowAuditAction } from '../src/flow.js';
+test('auditoria registra selecoes sem credenciais e distingue confirmar de cancelar', () => {
+  const state = { client: { id: '62154', razao: 'Cliente teste', cpf_cnpj: 'privado' }, contract: { id: '74794' },
+    login: { id: '70888', login: 'privado', senha: 'segredo' }, box: { id: '42', descricao: 'Caixa teste' },
+    dropPort: '0', onu: { mac: 'HWTC12343BB4', id_olt: '6' }, profile: { id: '84', comando: 'privado' } };
+  const line = formatLog('INFO', [{ event: 'flow_transition', ...flowAuditDetails(state), action: flowAuditAction({ callbackQuery: { data: 'port:token-privado:0' } }) }], options);
+  assert.match(line, /cliente=62154.*contrato=74794.*caixa=Caixa teste.*porta=0/);
+  assert.doesNotMatch(line, /privado|segredo/);
+  assert.equal(flowAuditAction({ callbackQuery: { data: 'confirm:yes' } }), 'Confirmar provisionamento');
+  assert.equal(flowAuditAction({ callbackQuery: { data: 'confirm:no' } }), 'Cancelar');
+  assert.equal(flowAuditAction({ message: { text: 'senha-secreta' } }), 'Enviar resposta');
+});

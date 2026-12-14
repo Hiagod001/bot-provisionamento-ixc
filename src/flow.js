@@ -1148,6 +1148,35 @@ const askFreePortChoice = async (ctx, state, ixc) => {
   );
 };
 
+// Somente campos operacionais: nunca registrar texto livre, PPPoE, senha ou scripts.
+export const flowAuditDetails = (state = {}) => ({
+  clientId: state.client?.id, clientName: state.client?.razao,
+  contractId: state.contract?.id, loginId: state.login?.id,
+  serial: state.onu?.mac || state.provisionedOnu?.mac || state.oldFiber?.mac,
+  olt: state.onu?.id_olt || state.olt?.id || state.oldFiber?.id_transmissor,
+  boxId: state.box?.id, boxName: state.box?.descricao || state.box?.nome,
+  port: state.dropPort, profileId: state.profile?.id,
+  service: state.serviceType,
+});
+
+export const flowAuditAction = (ctx) => {
+  const callback = String(ctx.callbackQuery?.data || '');
+  const exact = {
+    'confirm:yes': 'Confirmar provisionamento', 'confirm:no': 'Cancelar',
+    'confirm:retry': 'Tentar novamente', 'signal:menu': 'Voltar ao menu',
+    'provision:start': 'Abrir menu de provisionamento',
+    'moveequipment:yes': 'Mudar endereco com troca de ONU',
+    'moveequipment:no': 'Mudar endereco sem troca de ONU',
+    'oldfiber:delete': 'Confirmar remocao antiga', 'swapoldfiber:delete': 'Confirmar remocao na troca',
+  };
+  if (exact[callback]) return exact[callback];
+  const prefix = callback.split(':')[0];
+  if (['box', 'port', 'contract', 'login', 'onu', 'profile', 'service', 'swapequipment', 'addressonu', 'reproconfirm', 'reprocontract', 'reprofiber', 'reproprofile', 'clearmacconfirm', 'maccontract', 'maclogin', 'signalcontract', 'signalbox', 'provisioned', 'routerreplace', 'titularity', 'swapoldonu', 'oldonu', 'titularoldonu', 'pppoe', 'signal', 'repro', 'clearmac', 'identifybox'].includes(prefix)) return prefix;
+  const command = String(ctx.message?.text || '').trim().split(/\s/)[0];
+  if (['/start', '/provisionar', '/cancelar', '/sinal', '/status', '/reprovisionar', '/limparmac', '/identificarcaixa'].includes(command)) return command;
+  return ctx.message?.location ? 'Enviar localizacao' : callback ? 'Botao desconhecido' : 'Enviar resposta';
+};
+
 export const registerFlow = (bot, ixc, config) => {
   const continueAfterContractSelection = async (ctx, state) => {
     if (state.serviceType === 'troca' && !isRouterReplacement(state)) {
@@ -1170,7 +1199,10 @@ export const registerFlow = (bot, ixc, config) => {
       await ctx.reply('Telegram nao autorizado.');
       return;
     }
-    const before = getSession(ctx).step;
+    const initialState = getSession(ctx);
+    const before = initialState.step;
+    const audit = { session: createHmac('sha256', auditSalt).update(String(sessionKey(ctx))).digest('hex').slice(0, 16), action: flowAuditAction(ctx) };
+    logger.log(JSON.stringify({ event: 'flow_input', ...audit, step: before, ...flowAuditDetails(initialState) }));
     const started = Date.now();
     let errorCode;
     try {
@@ -1182,8 +1214,8 @@ export const registerFlow = (bot, ixc, config) => {
       const state = getSession(ctx);
       logger.log(JSON.stringify({
         event: 'flow_transition', at: new Date().toISOString(),
-        session: createHmac('sha256', auditSalt).update(String(sessionKey(ctx))).digest('hex').slice(0, 16),
-        from: before, to: state.step, service: state.serviceType,
+        ...audit, ...flowAuditDetails(state === initialState ? state : initialState),
+        from: before, to: state.step,
         swapEquipment: state.serviceType === 'mudanca' && typeof state.moveSwapOnu === 'boolean' ? (state.moveSwapOnu ? 'Sim' : 'Nao') : undefined,
         input: ctx.callbackQuery ? 'button' : ctx.message?.location ? 'location' : 'message',
         durationMs: Date.now() - started, errorCode,
